@@ -1,0 +1,6 @@
+# Zero mandatory third-party runtime dependencies:
+# The application runs entirely on the Python 3.10+ standard library
+# (urllib, json, smtplib, ssl, email, dataclasses, argparse, unittest).
+#
+# Optional development/test runner (std unittest also works out of the box):
+# pytest>=8.0

@@ -1,0 +1,19 @@
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Logs
+*.log
+
+# NOTE: seen_deals.json is intentionally NOT ignored so GitHub Actions can
+# commit and persist alerted deal history across scheduled runs.

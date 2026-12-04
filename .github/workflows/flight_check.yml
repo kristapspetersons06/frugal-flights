@@ -1,0 +1,68 @@
+name: Flight Deal Checker
+
+on:
+  schedule:
+    # Run every 4 days at 08:00 UTC
+    - cron: "0 8 */4 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Estimate SerpApi credit cost without calling SerpApi or sending emails"
+        required: false
+        type: boolean
+        default: false
+      max_price:
+        description: "Optional max EUR price override (strictly below this value, e.g. 320)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  check-deals:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run flight deal check
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          MAX_PRICE_INPUT: ${{ inputs.max_price }}
+        run: |
+          args=()
+          if [ "$DRY_RUN_INPUT" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ -n "$MAX_PRICE_INPUT" ]; then
+            args+=(--max-price "$MAX_PRICE_INPUT")
+          fi
+          python3 main.py "${args[@]}"
+
+      - name: Commit updated seen_deals.json
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if [ -n "$(git status --porcelain seen_deals.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add seen_deals.json
+            git commit -m "Update seen_deals.json [skip ci]"
+            git push
+          else
+            echo "No changes to seen_deals.json."
+          fi
