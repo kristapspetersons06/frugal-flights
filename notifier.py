@@ -9,6 +9,7 @@ import ssl
 from datetime import date
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid
 
 from config import SMTP_HOST, SMTP_PORT, get_airport_city
 from models import BookingOption, FlightDeal, SourceType
@@ -371,8 +372,10 @@ class EmailNotifier:
     def build_message(self, deal: FlightDeal) -> MIMEMultipart:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = build_subject(deal)
-        msg["From"] = self.gmail_user
+        msg["From"] = f"Flight Deal Tracker <{self.gmail_user}>"
         msg["To"] = self.recipient_email
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid()
 
         text_body = render_email_text(deal)
         html_body = render_email_html(deal)
