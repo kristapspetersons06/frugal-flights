@@ -32,6 +32,14 @@ class SerpApiError(RuntimeError):
     """Raised when SerpApi fails or returns a non-recoverable API error."""
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    """Build default SSL context honoring system CAs / SSL_CERT_FILE, with certifi fallback."""
+    ctx = ssl.create_default_context()
+    if certifi is not None and ctx.cert_store_stats().get("x509_ca", 0) == 0:
+        ctx.load_verify_locations(cafile=certifi.where())
+    return ctx
+
+
 class SerpApiClient:
     """Thin stdlib HTTP wrapper for SerpApi Google Flights discovery and booking lookups."""
 
@@ -50,11 +58,7 @@ class SerpApiClient:
         self.timeout_seconds = timeout_seconds
         self.max_retries = max(1, max_retries)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
-        self._ssl_context = (
-            ssl.create_default_context(cafile=certifi.where())
-            if certifi is not None
-            else ssl.create_default_context()
-        )
+        self._ssl_context = _build_ssl_context()
 
     def _redact(self, text: str) -> str:
         return text.replace(self.api_key, "***REDACTED***")
