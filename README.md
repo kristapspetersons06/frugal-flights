@@ -1,6 +1,6 @@
 # Flight Deal Automation Tool (Central Europe & Greece → Thailand & Vietnam)
 
-Automated Python tool that monitors one-way flights from Central Europe & Greece to Thailand and Vietnam during **August 1–7, 2027** via the **SerpApi Google Flights API**, prioritizes direct airline booking links (while allowing configurable trusted OTAs), deduplicates alerts, and sends HTML + plain-text email notifications whenever a ticket drops **strictly below €320**.
+Automated Python tool that monitors one-way flights from Central Europe & Greece to Thailand and Vietnam during **August 1–7, 2027** via the **SerpApi Google Flights API**, prioritizes direct airline booking links (while allowing configurable trusted OTAs), deduplicates alerts, and sends HTML + plain-text email notifications whenever a ticket drops **strictly below €380** (including 1 checked bag).
 
 It runs purely on the **Python 3.10+ standard library** (no third-party runtime packages required) and includes a **GitHub Actions** workflow so it executes in the cloud automatically every 4 days.
 
@@ -10,7 +10,7 @@ It runs purely on the **Python 3.10+ standard library** (no third-party runtime 
 
 - **Dates:** Every day from `2027-08-01` through `2027-08-07` (7 days)
 - **Trip type:** One-way (`type="2"`), currency `EUR`, language `en`
-- **Price threshold:** Strictly `< €320`
+- **Price threshold:** Strictly `< €380` total including 1 checked bag
 - **Origins (9 airports in 2 batches):**
   - `europe_central_greece`: `AMS`, `VIE`, `ATH`, `SKG`
   - `germany_hubs`: `FRA`, `MUC`, `BER`, `DUS`, `HAM`
@@ -21,7 +21,7 @@ It runs purely on the **Python 3.10+ standard library** (no third-party runtime 
 ### Two-Step SerpApi Credit Efficiency
 
 1. **Step 1 (Discovery):** Searching 2 origin batches × 2 destination batches × 7 dates uses **28 SerpApi calls per run** instead of 819 single-route queries (**791 credits saved per run**, ~96.6% reduction).
-2. **Step 2 (Booking Options):** Follow-up `booking_token` calls run **only** for itineraries under €320 that have not already been alerted (unless the new price dropped by **≥ €10**).
+2. **Step 2 (Booking Options):** Follow-up `booking_token` calls run **only** for itineraries whose base fare is under €380 and that have not already been alerted (unless the price dropped by **≥ €10**). Step 2 parses checked luggage fees and filters out options where `base_price + checked_bag_fee >= €380`.
 
 ---
 
@@ -80,7 +80,7 @@ python3 main.py
 
 ### Optional CLI Flags
 
-- `--max-price 300` — Override the €320 threshold (strict `<` comparison)
+- `--max-price 350` — Override the €380 total threshold (strict `<` comparison)
 - `--seen-file path/to/seen.json` — Use a custom deduplication database path
 - `--verbose` — Enable debug logging
 
@@ -92,7 +92,7 @@ All key knobs live at the top of `config.py`:
 
 - `TRUSTED_OTAS` — Edit this allowlist (`Expedia`, `Booking.com`, `Trip.com`, `Agoda`, `Priceline`, `Traveloka`, `Opodo`, `eDreams`) to add or remove third-party agencies. Unknown agencies (e.g., Gotogate, Kiwi.com) are automatically excluded.
 - `ORIGIN_BATCHES` / `DESTINATION_BATCHES` — Adjust airport groupings (including splitting the 7-airport `thailand` batch into two smaller batches if needed).
-- `MAX_PRICE_EUR` / `MIN_PRICE_DROP_EUR` — Adjust price alert threshold (`320.0`) or re-alert drop threshold (`10.0`).
+- `MAX_PRICE_EUR` / `MIN_PRICE_DROP_EUR` — Adjust price alert threshold (`380.0`) or re-alert drop threshold (`10.0`).
 - `SEARCH_START_DATE` / `SEARCH_END_DATE` — Adjust travel window.
 
 ---

@@ -122,30 +122,30 @@ class TestPipelineAndEmail(unittest.TestCase):
             vie,
         )
 
-        # Case 1: Direct only (when Direct <= OTA or no cheaper OTA)
+        # Case 1: Direct only (Austrian €289 + €50 bag = €339 incl. bag)
         direct_only_deal = FlightDeal(
             itinerary=vie,
-            booking_options=[options[0]],  # Austrian Direct €289
+            booking_options=[options[0]],
             google_flights_url=gf_url,
         )
         self.assertEqual(
             build_subject(direct_only_deal),
-            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €289 | Aug 3, 2027 (Direct)",
+            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €339 incl. bag | Aug 3, 2027 (Direct)",
         )
 
-        # Case 2: Direct + cheaper OTA -> (Direct & OTA) with best price €279
+        # Case 2: Direct + cheaper OTA -> (Direct & OTA) with best total €324 incl. bag
         both_deal = FlightDeal(
             itinerary=vie,
             booking_options=options,
             google_flights_url=gf_url,
-            previous_alerted_price=305.0,
+            previous_alerted_price=340.0,
         )
         self.assertEqual(
             build_subject(both_deal),
-            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €279 | Aug 3, 2027 (Direct & OTA)",
+            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €324 incl. bag | Aug 3, 2027 (Direct & OTA)",
         )
 
-        # Case 3: OTA only -> (OTA)
+        # Case 3: OTA only with unknown bag fee -> (+ bag fee)
         ota_only_deal = FlightDeal(
             itinerary=vie,
             booking_options=[
@@ -164,7 +164,7 @@ class TestPipelineAndEmail(unittest.TestCase):
         )
         self.assertEqual(
             build_subject(ota_only_deal),
-            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €295 | Aug 3, 2027 (OTA)",
+            "[FLIGHT DEAL] Vienna (VIE) -> Bangkok (BKK) | €295 (+ bag fee) | Aug 3, 2027 (OTA)",
         )
 
         html_body = render_email_html(both_deal)
@@ -181,6 +181,10 @@ class TestPipelineAndEmail(unittest.TestCase):
             self.assertIn("TG 921", body)
             self.assertIn("DOH", body)
             self.assertIn("15h", body)
+            self.assertIn("Checked Luggage", body)
+            self.assertIn("Estimated Total with 1 Checked Bag", body)
+            self.assertIn("€324 incl. bag", body)
+            self.assertIn("€339 incl. bag", body)
             self.assertIn("Book Ticket Here", body)
             self.assertIn("Direct from Airline (Recommended)", body)
             self.assertIn("Trusted Third-Party Site (OTA)", body)
@@ -188,10 +192,11 @@ class TestPipelineAndEmail(unittest.TestCase):
         self.assertIn(gf_url or "", text_body)
         self.assertIn(html.escape(gf_url or "", quote=True), html_body)
 
-        # Verify dynamic strings are escaped in HTML
+        # Verify dynamic strings are escaped in HTML and unknown-bag warning is shown
         escaped_html = render_email_html(ota_only_deal)
         self.assertNotIn("<script>alert(1)</script>", escaped_html)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", escaped_html)
+        self.assertIn("Checked bag fee not listed", escaped_html)
 
     def test_end_to_end_pipeline_two_step_dedup_and_smtp_failure_safety(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -209,7 +214,7 @@ class TestPipelineAndEmail(unittest.TestCase):
 
             query_key = ("2027-08-03", "AMS,VIE,ATH,SKG", "BKK,DMK")
             step1_payload = clone_fixture(STEP1_DISCOVERY_RESPONSE)
-            # Keep only VIE (€289) and FRA (€320) & MUC (€450) in Step 1 so only 1 token qualifies
+            # Keep only VIE (€289) and FRA (€380) & MUC (€450) in Step 1 so only 1 token qualifies
             step1_payload["other_flights"] = [step1_payload["other_flights"][1]]
 
             client = MockSerpApiClient(
@@ -228,7 +233,7 @@ class TestPipelineAndEmail(unittest.TestCase):
             self.assertEqual(client.step2_calls, ["tok_vie_bkk_289"])
             self.assertEqual(SeenDealsStore(seen_path)._records, {})
 
-            # 2. Successful SMTP send: alert succeeds and persists €279 (Expedia.de best qualifying price)
+            # 2. Successful SMTP send: persists €324 total (€279 base + €45 checked bag)
             client2 = MockSerpApiClient(
                 step1_by_query={query_key: step1_payload},
                 step2_by_token={"tok_vie_bkk_289": clone_fixture(STEP2_BOOKING_DIRECT_AND_OTA)},
@@ -238,15 +243,20 @@ class TestPipelineAndEmail(unittest.TestCase):
             self.assertEqual(ok_summary.alerts_sent, 1)
             self.assertEqual(ok_summary.alerts_failed, 0)
             self.assertEqual(len(ok_notifier.sent_deals), 1)
-            self.assertEqual(ok_notifier.sent_deals[0].best_price, 279.0)
+            self.assertEqual(ok_notifier.sent_deals[0].best_price, 324.0)
 
             itins = extract_qualifying_itineraries(step1_payload, "2027-08-03")
             vie_key = build_itinerary_key(itins[0])
-            self.assertEqual(SeenDealsStore(seen_path).get_previous_price(vie_key), 279.0)
+            reloaded_store = SeenDealsStore(seen_path)
+            self.assertEqual(reloaded_store.get_previous_price(vie_key), 324.0)
+            rec = reloaded_store.get_record(vie_key) or {}
+            self.assertEqual(rec.get("last_alerted_base_price"), 279.0)
+            self.assertEqual(rec.get("last_checked_bag_fee"), 45.0)
+            self.assertEqual(rec.get("last_discovery_price"), 289.0)
 
-            # 3. Re-run with small drop (€271 -> only €8 drop): pre-Step-2 dedup skips Step 2 completely!
+            # 3. Re-run with small drop (€289 -> €281, only €8 drop): pre-Step-2 dedup skips Step 2!
             smaller_drop_step1 = clone_fixture(step1_payload)
-            smaller_drop_step1["best_flights"][0]["price"] = 271
+            smaller_drop_step1["best_flights"][0]["price"] = 281
             client3 = MockSerpApiClient(
                 step1_by_query={query_key: smaller_drop_step1},
                 step2_by_token={"tok_vie_bkk_289": clone_fixture(STEP2_BOOKING_DIRECT_AND_OTA)},
@@ -258,12 +268,12 @@ class TestPipelineAndEmail(unittest.TestCase):
             self.assertEqual(recheck_summary.skipped_dedup, 1)
             self.assertEqual(recheck_summary.alerts_sent, 0)
 
-            # 4. Re-run where Step 1 dropped €15 via untrusted Gotogate (€264), while qualifying
-            #    booking option stays €275 (only €4 drop): post-Step-2 dedup suppresses re-alert!
+            # 4. Re-run where Step 1 dropped €25 via untrusted Gotogate (€264), while Expedia.de
+            #    drops only €4 total (€275 + €45 = €320 vs €324): post-Step-2 dedup suppresses alert!
             untrusted_drop_step1 = clone_fixture(step1_payload)
             untrusted_drop_step1["best_flights"][0]["price"] = 264
             step2_only_4_drop = clone_fixture(STEP2_BOOKING_DIRECT_AND_OTA)
-            step2_only_4_drop["booking_options"][1]["together"]["price"] = 275  # Expedia.de €275
+            step2_only_4_drop["booking_options"][1]["together"]["price"] = 275  # €275 + €45 = €320
             client4 = MockSerpApiClient(
                 step1_by_query={query_key: untrusted_drop_step1},
                 step2_by_token={"tok_vie_bkk_289": step2_only_4_drop},

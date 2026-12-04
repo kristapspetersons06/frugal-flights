@@ -65,7 +65,7 @@ STEP1_DISCOVERY_RESPONSE: dict[str, Any] = {
             "ticket_also_sold_by": ["Lufthansa"],
         },
         {
-            # Boundary test: exact €320 must be EXCLUDED (strictly < 320)
+            # Boundary test: exact €380 must be EXCLUDED (strictly < 380)
             "flights": [
                 {
                     "departure_airport": {
@@ -85,9 +85,9 @@ STEP1_DISCOVERY_RESPONSE: dict[str, Any] = {
             ],
             "layovers": [],
             "total_duration": 660,
-            "price": 320,
+            "price": 380,
             "type": "One way",
-            "booking_token": "tok_fra_han_320",
+            "booking_token": "tok_fra_han_380",
         },
     ],
     "other_flights": [
@@ -241,10 +241,10 @@ STEP2_BOOKING_DIRECT_AND_OTA: dict[str, Any] = {
             }
         },
         {
-            # Trusted OTA >= €320 must be excluded
+            # Trusted OTA 335 + 45 bag = €380 total -> must be excluded (strictly < 380)
             "together": {
                 "book_with": "Booking.com",
-                "price": 320,
+                "price": 335,
                 "booking_request": {
                     "url": "https://www.booking.com/flights/example",
                 },

@@ -17,6 +17,9 @@ class SourceType(str, Enum):
 TAG_DIRECT_AIRLINE = "Direct from Airline (Recommended)"
 TAG_TRUSTED_OTA = "Trusted Third-Party Site (OTA) — Verify baggage & refund rules before paying"
 
+INCLUDED_CHECKED_BAG_LABEL = "1 checked bag included"
+UNKNOWN_CHECKED_BAG_LABEL = "Checked bag fee not listed — verify before booking"
+
 
 @dataclass(frozen=True)
 class FlightSegment:
@@ -83,6 +86,13 @@ class BookingOption:
     fallback_url: str | None = None
     requires_post: bool = False
     booking_phone: str | None = None
+    checked_bag_included: bool | None = None
+    checked_bag_fee: float | None = None
+    checked_bag_label: str = UNKNOWN_CHECKED_BAG_LABEL
+
+    @property
+    def total_price_with_bag(self) -> float:
+        return self.price + (self.checked_bag_fee or 0.0)
 
 
 @dataclass
@@ -103,16 +113,27 @@ class FlightDeal:
         return [opt for opt in self.booking_options if opt.source_type == SourceType.TRUSTED_OTA]
 
     @property
+    def best_option(self) -> BookingOption:
+        return min(
+            self.booking_options,
+            key=lambda opt: (
+                opt.total_price_with_bag,
+                0 if opt.checked_bag_fee is not None else 1,
+                0 if opt.source_type == SourceType.DIRECT_AIRLINE else 1,
+            ),
+        )
+
+    @property
     def best_price(self) -> float:
-        return min(opt.price for opt in self.booking_options)
+        return self.best_option.total_price_with_bag
 
     @property
     def subject_source_label(self) -> str:
         direct = self.direct_options
         otas = self.ota_options
         if direct and otas:
-            cheapest_direct = min(opt.price for opt in direct)
-            cheapest_ota = min(opt.price for opt in otas)
+            cheapest_direct = min(opt.total_price_with_bag for opt in direct)
+            cheapest_ota = min(opt.total_price_with_bag for opt in otas)
             if cheapest_ota < cheapest_direct:
                 return "Direct & OTA"
             return "Direct"

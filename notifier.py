@@ -58,12 +58,38 @@ def format_duration(minutes: int | None) -> str:
     return f"{mins}m"
 
 
+def format_option_total_display(opt: BookingOption) -> str:
+    """Format an option's total price string with checked bag qualifier."""
+    if opt.checked_bag_fee is not None:
+        return f"{format_price_eur(opt.total_price_with_bag)} incl. bag"
+    return f"{format_price_eur(opt.price)} (+ bag fee)"
+
+
+def format_checked_luggage_line(opt: BookingOption) -> str:
+    """Format base fare, checked bag status/fee, and estimated total with 1 checked bag."""
+    base_str = format_price_eur(opt.price)
+    if opt.checked_bag_included is True:
+        return (
+            f"Base ticket: {base_str} | Bag: Included (€0) — {opt.checked_bag_label} | "
+            f"Estimated Total with 1 Checked Bag: {format_price_eur(opt.total_price_with_bag)}"
+        )
+    if opt.checked_bag_included is False and opt.checked_bag_fee is not None:
+        return (
+            f"Base ticket: {base_str} | Bag: {opt.checked_bag_label} | "
+            f"Estimated Total with 1 Checked Bag: {format_price_eur(opt.total_price_with_bag)}"
+        )
+    return (
+        f"Base ticket: {base_str} | Bag: {opt.checked_bag_label} | "
+        f"Estimated Total with 1 Checked Bag: {base_str} (+ bag fee)"
+    )
+
+
 def build_subject(deal: FlightDeal) -> str:
-    """Build clean subject line matching '[FLIGHT DEAL] Origin (CODE) -> Dest (CODE) | €Price | Date (Source)'."""
+    """Build clean subject line showing total price incl. 1 checked bag or (+ bag fee)."""
     itin = deal.itinerary
     origin_city = get_airport_city(itin.origin_code, itin.origin_name)
     dest_city = get_airport_city(itin.dest_code, itin.dest_name)
-    price_str = format_price_eur(deal.best_price)
+    price_str = format_option_total_display(deal.best_option)
     date_str = format_date_human(itin.date)
     source_label = deal.subject_source_label
     return (
@@ -94,11 +120,14 @@ def render_email_text(deal: FlightDeal) -> str:
     stops_count = max(0, len(itin.segments) - 1)
     stops_label = "Nonstop" if stops_count == 0 else f"{stops_count} stop{'s' if stops_count > 1 else ''}"
     layovers_text = "; ".join(_layover_summary_lines(deal))
+    best_opt = deal.best_option
+    best_price_display = format_option_total_display(best_opt)
 
     lines: list[str] = [
         f"FLIGHT DEAL ALERT: {origin_city} ({itin.origin_code}) -> {dest_city} ({itin.dest_code})",
         f"Date: {format_date_human(itin.date)} ({itin.date})",
-        f"Best Qualifying Price: {format_price_eur(deal.best_price)} ({deal.subject_source_label})",
+        f"Best Qualifying Price: {best_price_display} ({deal.subject_source_label})",
+        f"Checked Luggage ({best_opt.provider}): {format_checked_luggage_line(best_opt)}",
     ]
 
     if deal.previous_alerted_price is not None:
@@ -136,10 +165,11 @@ def render_email_text(deal: FlightDeal) -> str:
 
     for idx, opt in enumerate(deal.booking_options, start=1):
         baggage_str = ", ".join(opt.baggage_info) if opt.baggage_info else "Check provider baggage terms"
-        lines.append(f"{idx}. {opt.provider} — {format_price_eur(opt.price)}")
+        lines.append(f"{idx}. {opt.provider} — {format_option_total_display(opt)}")
         lines.append(f"   Type: {opt.source_tag}")
         if opt.option_title:
             lines.append(f"   Fare: {opt.option_title}")
+        lines.append(f"   Checked Luggage: {format_checked_luggage_line(opt)}")
         lines.append(f"   Baggage: {baggage_str}")
         if opt.primary_url:
             if opt.requires_post:
@@ -167,8 +197,9 @@ def _render_booking_option_html(opt: BookingOption) -> str:
     btn_bg = "#15803d" if is_direct else "#b45309"
 
     provider_html = html.escape(opt.provider)
-    price_html = html.escape(format_price_eur(opt.price))
+    price_html = html.escape(format_option_total_display(opt))
     tag_html = html.escape(opt.source_tag)
+    checked_luggage_html = html.escape(format_checked_luggage_line(opt))
     baggage_html = html.escape(
         ", ".join(opt.baggage_info) if opt.baggage_info else "Verify baggage allowance on booking page"
     )
@@ -187,6 +218,16 @@ def _render_booking_option_html(opt: BookingOption) -> str:
             'border:1px solid #fde68a;border-radius:6px;font-size:12px;color:#92400e;">'
             "Third-party OTA warning: Confirm carry-on/checked baggage fees, seat rules, "
             "and refund/change policies before entering payment details."
+            "</div>"
+        )
+
+    unknown_bag_warning = ""
+    if opt.checked_bag_fee is None:
+        unknown_bag_warning = (
+            '<div style="margin-top:8px;padding:8px 10px;background-color:#fff7ed;'
+            'border:1px solid #fed7aa;border-radius:6px;font-size:12px;color:#9a3412;">'
+            "Checked bag fee was not listed by Google Flights for this option — "
+            "verify the 1st checked bag fee on the booking page before paying."
             "</div>"
         )
 
@@ -233,8 +274,11 @@ def _render_booking_option_html(opt: BookingOption) -> str:
         f'background-color:{badge_bg};color:{badge_fg};font-size:12px;font-weight:bold;">'
         f"{tag_html}</span></div>"
         f"{fare_row}"
-        f'<div style="font-size:13px;color:#334155;margin-top:6px;">'
-        f"<strong>Baggage:</strong> {baggage_html}</div>"
+        f'<div style="font-size:13px;color:#0f172a;margin-top:6px;">'
+        f"<strong>Checked Luggage:</strong> {checked_luggage_html}</div>"
+        f'<div style="font-size:13px;color:#334155;margin-top:4px;">'
+        f"<strong>Baggage details:</strong> {baggage_html}</div>"
+        f"{unknown_bag_warning}"
         f"{caution_banner}"
         f"{post_note}"
         f"{buttons_html}"
@@ -252,6 +296,9 @@ def render_email_html(deal: FlightDeal) -> str:
     stops_label = "Nonstop" if stops_count == 0 else f"{stops_count} stop{'s' if stops_count > 1 else ''}"
     airlines_str = ", ".join(itin.airlines) if itin.airlines else "See itinerary"
     layovers_html = "<br>".join(html.escape(line) for line in _layover_summary_lines(deal))
+    best_opt = deal.best_option
+    best_price_display = format_option_total_display(best_opt)
+    best_luggage_html = html.escape(format_checked_luggage_line(best_opt))
 
     price_drop_html = ""
     if deal.previous_alerted_price is not None:
@@ -305,7 +352,7 @@ def render_email_html(deal: FlightDeal) -> str:
         {html.escape(origin_city)} ({html.escape(itin.origin_code)}) &rarr; {html.escape(dest_city)} ({html.escape(itin.dest_code)})
       </h1>
       <div style="font-size:15px;color:#e2e8f0;">
-        {html.escape(format_date_human(itin.date))} &bull; From <strong style="color:#4ade80;">{html.escape(format_price_eur(deal.best_price))}</strong> ({html.escape(deal.subject_source_label)})
+        {html.escape(format_date_human(itin.date))} &bull; From <strong style="color:#4ade80;">{html.escape(best_price_display)}</strong> ({html.escape(deal.subject_source_label)})
       </div>
     </div>
 
@@ -332,6 +379,10 @@ def render_email_html(deal: FlightDeal) -> str:
         <tr>
           <td style="padding:10px 12px;font-size:13px;color:#475569;"><strong>Airline(s)</strong></td>
           <td style="padding:10px 12px;font-size:13px;">{html.escape(airlines_str)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;font-size:13px;color:#475569;vertical-align:top;"><strong>Checked Luggage</strong></td>
+          <td style="padding:10px 12px;font-size:13px;">{best_luggage_html}</td>
         </tr>
       </table>
 

@@ -80,7 +80,7 @@ def format_credit_estimate(estimate: CreditEstimate, config: AppConfig) -> str:
     lines = [
         "=== SerpApi Flight Search Dry-Run / Credit Estimator ===",
         f"Date window:         {config.search_dates[0]} to {config.search_dates[-1]} ({estimate.date_count} days)",
-        f"Price threshold:     strictly below €{config.max_price_eur:.0f}",
+        f"Price threshold:     strictly below €{config.max_price_eur:.0f} (incl. 1 checked bag)",
         f"Re-alert price drop: >= €{config.min_price_drop_eur:.0f}",
         f"Origin batches ({estimate.origin_batch_count}):",
     ]
@@ -178,9 +178,9 @@ def run_flight_check(
     for itinerary in candidates:
         key = build_itinerary_key(itinerary)
 
-        # Pre-Step-2 dedup optimization: skip booking_token lookup if even the
-        # minimum discovery price does not meet the >= €10 price-drop threshold.
-        if not store.should_alert(key, itinerary.discovery_price, config.min_price_drop_eur):
+        # Pre-Step-2 dedup optimization: skip booking_token lookup if discovery price
+        # indicates the deal cannot meet the >= €10 total price-drop threshold.
+        if not store.should_fetch_step2(key, itinerary.discovery_price, config.min_price_drop_eur):
             logger.info(
                 "Skipping Step 2 lookup for already-alerted deal %s (discovery %s, prev %s)",
                 key,
@@ -219,7 +219,7 @@ def run_flight_check(
         )
         if not options:
             logger.info(
-                "No Direct Airline or Trusted OTA options under €%.2f for %s",
+                "No Direct Airline or Trusted OTA options under €%.2f (incl. bag) for %s",
                 config.max_price_eur,
                 key,
             )
@@ -234,11 +234,11 @@ def run_flight_check(
             previous_alerted_price=prev_price,
         )
 
-        # Post-Step-2 dedup check: verify the best qualifying Airline/Trusted OTA
-        # price itself satisfies the >= €10 price-drop rule.
+        # Post-Step-2 dedup check: verify the best qualifying bag-inclusive
+        # price satisfies the >= €10 price-drop rule.
         if not store.should_alert(key, deal.best_price, config.min_price_drop_eur):
             logger.info(
-                "Skipping alert after Step 2 for %s: qualifying best price %s did not drop >= €%.2f from %s",
+                "Skipping alert after Step 2 for %s: qualifying best total %s did not drop >= €%.2f from %s",
                 key,
                 format_price_eur(deal.best_price),
                 config.min_price_drop_eur,
@@ -255,10 +255,13 @@ def run_flight_check(
         try:
             assert notifier is not None
             notifier.send_deal_alert(deal)
+            best_opt = deal.best_option
             store.record_alert(
                 itinerary=itinerary,
                 price=deal.best_price,
-                source_type=deal.booking_options[0].source_type.value,
+                source_type=best_opt.source_type.value,
+                base_price=best_opt.price,
+                checked_bag_fee=best_opt.checked_bag_fee,
             )
             summary.alerts_sent += 1
         except Exception as exc:

@@ -12,10 +12,10 @@ on:
         type: boolean
         default: false
       max_price:
-        description: "Optional max EUR price override (strictly below this value, e.g. 320)"
+        description: "Maximum total EUR price including 1 checked bag (strictly below this value)"
         required: false
         type: string
-        default: ""
+        default: "380"
 
 permissions:
   contents: write

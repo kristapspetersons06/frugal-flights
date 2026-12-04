@@ -97,14 +97,15 @@ class TestBookingClassifier(unittest.TestCase):
         options, gf_url = extract_booking_options(
             booking_response=clone_fixture(STEP2_BOOKING_DIRECT_AND_OTA),
             itinerary=vie_itin,
-            max_price_eur=320.0,
+            max_price_eur=380.0,
             trusted_otas=TRUSTED_OTAS,
         )
 
-        # Gotogate (untrusted) & Booking.com (€320) excluded; Direct Austrian + Expedia.de kept
+        # Gotogate (untrusted) & Booking.com (€335 + €45 = €380) excluded; Direct Austrian + Expedia.de kept
         self.assertEqual(len(options), 2)
         self.assertEqual(options[0].provider, "Austrian Airlines")
         self.assertEqual(options[0].source_type, SourceType.DIRECT_AIRLINE)
+        self.assertEqual(options[0].total_price_with_bag, 339.0)
         self.assertTrue(options[0].requires_post)
         # POST-based booking_request falls back primary_url to search_metadata.google_flights_url
         self.assertEqual(options[0].primary_url, gf_url)
@@ -112,12 +113,13 @@ class TestBookingClassifier(unittest.TestCase):
 
         self.assertEqual(options[1].provider, "Expedia.de")
         self.assertEqual(options[1].source_type, SourceType.TRUSTED_OTA)
+        self.assertEqual(options[1].total_price_with_bag, 324.0)
         self.assertFalse(options[1].requires_post)
         self.assertEqual(options[1].primary_url, "https://www.expedia.de/Flight-Booking?token=abc123")
         self.assertEqual(options[1].fallback_url, gf_url)
 
         deal = FlightDeal(itinerary=vie_itin, booking_options=options, google_flights_url=gf_url)
-        self.assertEqual(deal.best_price, 279.0)
+        self.assertEqual(deal.best_price, 324.0)
         self.assertEqual(deal.subject_source_label, "Direct & OTA")
 
     def test_separate_tickets_departing_payload_handled_cleanly(self) -> None:
@@ -130,7 +132,7 @@ class TestBookingClassifier(unittest.TestCase):
         options, _ = extract_booking_options(
             booking_response=clone_fixture(STEP2_BOOKING_SEPARATE_TICKETS),
             itinerary=ath_itin,
-            max_price_eur=320.0,
+            max_price_eur=380.0,
             trusted_otas=TRUSTED_OTAS,
         )
         # BudgetAir excluded; Scoot matched directly by itinerary airline

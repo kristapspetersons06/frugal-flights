@@ -10,10 +10,12 @@ from models import (
     BookingOption,
     FlightItinerary,
     FlightSegment,
+    INCLUDED_CHECKED_BAG_LABEL,
     Layover,
     SourceType,
     TAG_DIRECT_AIRLINE,
     TAG_TRUSTED_OTA,
+    UNKNOWN_CHECKED_BAG_LABEL,
 )
 
 _KNOWN_TLDS = (
@@ -262,6 +264,64 @@ def classify_booking_provider(
     return SourceType.UNTRUSTED, ""
 
 
+_WEIGHT_TOKEN_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:kg|kgs|lb|lbs)\b", re.IGNORECASE)
+_CHECKED_BAG_TERM_RE = re.compile(r"\b(?:checked\s+(?:bags?|luggage)|hold\s+bag(?:s)?)\b", re.IGNORECASE)
+_SECONDARY_BAG_RE = re.compile(r"\b(?:2nd|second|3rd|third|extra|additional)\b", re.IGNORECASE)
+_NEGATION_RE = re.compile(r"(?:\b(?:no|not|without|zero)\b|^0\b)", re.IGNORECASE)
+_INCLUDED_WORD_RE = re.compile(r"\b(?:free|included)\b", re.IGNORECASE)
+_RANGE_FEE_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:€|EUR)?\s*[-–—]\s*(?:€|EUR|\$)?\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_SINGLE_FEE_RE = re.compile(r"(\d+(?:\.\d+)?)")
+
+
+def _format_bag_amount(amount: float) -> str:
+    if abs(amount - round(amount)) < 1e-6:
+        return str(int(round(amount)))
+    return f"{amount:.2f}"
+
+
+def parse_checked_bag_info(baggage_items: list[str]) -> tuple[bool | None, float | None, str]:
+    """Parse 1st checked bag inclusion/fee from SerpApi baggage_prices strings."""
+    for raw_item in baggage_items:
+        cleaned = _clean_whitespace(str(raw_item))
+        if not cleaned:
+            continue
+        term_match = _CHECKED_BAG_TERM_RE.search(cleaned)
+        if not term_match:
+            continue
+        if _SECONDARY_BAG_RE.search(cleaned):
+            continue
+
+        has_negation = bool(_NEGATION_RE.search(cleaned))
+        if not has_negation and _INCLUDED_WORD_RE.search(cleaned):
+            return True, 0.0, INCLUDED_CHECKED_BAG_LABEL
+
+        if ":" in cleaned:
+            after_part = cleaned.split(":", 1)[1]
+        else:
+            after_part = cleaned[term_match.end() :]
+
+        fee_text = _WEIGHT_TOKEN_RE.sub("", after_part)
+        range_match = _RANGE_FEE_RE.search(fee_text)
+        if range_match:
+            low = float(range_match.group(1))
+            high = float(range_match.group(2))
+            fee = max(low, high)
+            return False, fee, f"+€{_format_bag_amount(fee)} estimated ({cleaned})"
+
+        single_match = _SINGLE_FEE_RE.search(fee_text)
+        if single_match:
+            fee = float(single_match.group(1))
+            if fee == 0.0 and not has_negation:
+                return True, 0.0, INCLUDED_CHECKED_BAG_LABEL
+            if fee > 0.0:
+                return False, fee, f"+€{_format_bag_amount(fee)} estimated ({cleaned})"
+
+    return None, None, UNKNOWN_CHECKED_BAG_LABEL
+
+
 def _coerce_baggage_list(raw_baggage: Any) -> list[str]:
     if isinstance(raw_baggage, list):
         return [_clean_whitespace(str(item)) for item in raw_baggage if str(item).strip()]
@@ -270,6 +330,18 @@ def _coerce_baggage_list(raw_baggage: Any) -> list[str]:
         if isinstance(together_baggage, list):
             return [_clean_whitespace(str(item)) for item in together_baggage if str(item).strip()]
     return []
+
+
+def _merge_baggage_strings(option_baggage: list[str], default_baggage: list[str]) -> list[str]:
+    if not option_baggage:
+        return list(default_baggage)
+    merged = list(option_baggage)
+    seen_lower = {item.lower() for item in merged}
+    for item in default_baggage:
+        if _CHECKED_BAG_TERM_RE.search(item) and item.lower() not in seen_lower:
+            merged.append(item)
+            seen_lower.add(item.lower())
+    return merged
 
 
 def _extract_option_payloads(entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -289,7 +361,7 @@ def extract_booking_options(
     max_price_eur: float = MAX_PRICE_EUR,
     trusted_otas: list[str] = TRUSTED_OTAS,
 ) -> tuple[list[BookingOption], str | None]:
-    """Filter Step 2 booking options by price and Direct Airline / Trusted OTA rules."""
+    """Filter Step 2 booking options by bag-inclusive price and Direct Airline / Trusted OTA rules."""
     metadata_url = (
         booking_response.get("search_metadata", {}).get("google_flights_url")
         if isinstance(booking_response.get("search_metadata"), dict)
@@ -307,7 +379,7 @@ def extract_booking_options(
         return [], google_flights_url
 
     collected: list[BookingOption] = []
-    seen_option_keys: set[tuple[str, float, str]] = set()
+    seen_option_keys: set[tuple[str, float, float | None, str]] = set()
 
     for entry in raw_options:
         if not isinstance(entry, dict):
@@ -336,7 +408,16 @@ def extract_booking_options(
             if source_type == SourceType.UNTRUSTED:
                 continue
 
-            baggage = _coerce_baggage_list(payload.get("baggage_prices")) or list(default_baggage)
+            option_baggage = _coerce_baggage_list(payload.get("baggage_prices"))
+            checked_included, checked_fee, checked_label = parse_checked_bag_info(option_baggage)
+            if checked_included is None and default_baggage:
+                checked_included, checked_fee, checked_label = parse_checked_bag_info(default_baggage)
+
+            baggage = _merge_baggage_strings(option_baggage, default_baggage)
+            total_with_bag = price_float + (checked_fee or 0.0)
+            if total_with_bag >= max_price_eur:
+                continue
+
             option_title = (
                 _clean_whitespace(str(payload["option_title"]))
                 if payload.get("option_title")
@@ -361,7 +442,7 @@ def extract_booking_options(
                 primary_url = google_flights_url
                 fallback_url = google_flights_url
 
-            dedup_key = (provider.lower(), price_float, option_title or "")
+            dedup_key = (provider.lower(), price_float, checked_fee, option_title or "")
             if dedup_key in seen_option_keys:
                 continue
             seen_option_keys.add(dedup_key)
@@ -383,12 +464,16 @@ def extract_booking_options(
                         if payload.get("booking_phone")
                         else None
                     ),
+                    checked_bag_included=checked_included,
+                    checked_bag_fee=checked_fee,
+                    checked_bag_label=checked_label,
                 )
             )
 
     collected.sort(
         key=lambda opt: (
             0 if opt.source_type == SourceType.DIRECT_AIRLINE else 1,
+            opt.total_price_with_bag,
             opt.price,
             opt.provider.lower(),
         )

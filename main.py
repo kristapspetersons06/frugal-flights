@@ -16,7 +16,7 @@ from storage import SeenDealsStore
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Search Central Europe & Greece -> Vietnam & Thailand flights via SerpApi and alert on deals under €320.",
+        description="Search Central Europe & Greece -> Vietnam & Thailand flights via SerpApi and alert on deals under €380 (incl. 1 checked bag).",
     )
     parser.add_argument(
         "--dry-run",
@@ -29,7 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--max-price",
         type=float,
         default=None,
-        help="Override maximum price threshold in EUR (strict < comparison; default: 320).",
+        help="Override maximum total price threshold in EUR including 1 checked bag (strict < comparison; default: 380).",
     )
     parser.add_argument(
         "--no-email",

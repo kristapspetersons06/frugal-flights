@@ -134,11 +134,37 @@ class SeenDealsStore:
             return True
         return float(new_price) <= (previous_price - float(min_drop_eur) + _FLOAT_EPSILON)
 
+    def should_fetch_step2(
+        self,
+        key: str,
+        discovery_price: float,
+        min_drop_eur: float = MIN_PRICE_DROP_EUR,
+    ) -> bool:
+        """Return True if Step 2 lookup is needed based on prior total/discovery prices."""
+        record = self._records.get(key)
+        if not isinstance(record, dict):
+            return True
+        prev_total = self.get_previous_price(key)
+        if prev_total is None:
+            return True
+        if not self.should_alert(key, discovery_price, min_drop_eur):
+            return False
+        last_disc = record.get("last_discovery_price")
+        if (
+            isinstance(last_disc, (int, float))
+            and not isinstance(last_disc, bool)
+            and prev_total > float(last_disc)
+        ):
+            return float(discovery_price) <= (float(last_disc) - float(min_drop_eur) + _FLOAT_EPSILON)
+        return True
+
     def record_alert(
         self,
         itinerary: FlightItinerary,
         price: float,
         source_type: str,
+        base_price: float | None = None,
+        checked_bag_fee: float | None = None,
     ) -> None:
         """Record a successfully sent alert and save atomically to disk."""
         key = build_itinerary_key(itinerary)
@@ -155,6 +181,9 @@ class SeenDealsStore:
             "airline": " + ".join(itinerary.airlines),
             "flight_numbers": _normalize_flight_numbers_field(itinerary.flight_numbers),
             "last_alerted_price": float(price),
+            "last_alerted_base_price": float(base_price) if base_price is not None else float(price),
+            "last_checked_bag_fee": float(checked_bag_fee) if checked_bag_fee is not None else None,
+            "last_discovery_price": float(itinerary.discovery_price),
             "best_source_type": source_type,
             "first_seen_at": first_seen_at,
             "last_alerted_at": now_iso,
