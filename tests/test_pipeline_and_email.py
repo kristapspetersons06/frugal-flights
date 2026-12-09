@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import html
 import io
+import smtplib
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from config import AppConfig, DEFAULT_RECIPIENT_EMAIL, ORIGIN_BATCHES, DESTINATION_BATCHES, get_search_dates, load_config
 from deal_processor import extract_booking_options, extract_qualifying_itineraries
 from main import main as cli_main
 from models import BookingOption, FlightDeal, SourceType, TAG_TRUSTED_OTA
-from notifier import build_subject, render_email_html, render_email_text
+from notifier import EmailNotifier, build_subject, render_email_html, render_email_text
 from pipeline import estimate_credits, run_flight_check
 from storage import SeenDealsStore, build_itinerary_key
 from tests.fixtures import STEP1_DISCOVERY_RESPONSE, STEP2_BOOKING_DIRECT_AND_OTA, clone_fixture
@@ -304,6 +305,76 @@ class TestPipelineAndEmail(unittest.TestCase):
                 self.assertEqual(cfg.gmail_user, "alias@gmail.com")
                 self.assertEqual(cfg.gmail_app_password, "abcd efgh ijkl mnop")
                 self.assertEqual(cfg.recipient_email, DEFAULT_RECIPIENT_EMAIL)
+
+    def test_email_notifier_uses_smtp_ssl_465_and_sanitizes_password(self) -> None:
+        notifier = EmailNotifier(
+            gmail_user="  sender@gmail.com  ",
+            gmail_app_password=" 'abcd efgh\nijkl mnop' ",
+            recipient_email="dest@gmail.com",
+            smtp_port=465,
+            max_retries=1,
+            retry_backoff_seconds=0.0,
+        )
+        self.assertEqual(notifier.gmail_user, "sender@gmail.com")
+        self.assertEqual(notifier.gmail_app_password, "abcdefghijklmnop")
+
+        mock_conn = MagicMock()
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_conn
+
+        with patch("notifier.smtplib.SMTP_SSL", return_value=mock_ctx) as ssl_cls, patch(
+            "notifier.smtplib.SMTP"
+        ) as smtp_cls:
+            notifier.send_test_email()
+
+        ssl_cls.assert_called_once()
+        self.assertEqual(ssl_cls.call_args.args[:2], ("smtp.gmail.com", 465))
+        smtp_cls.assert_not_called()
+        mock_conn.ehlo.assert_called_once()
+        mock_conn.login.assert_called_once_with("sender@gmail.com", "abcdefghijklmnop")
+        mock_conn.send_message.assert_called_once()
+
+    def test_email_notifier_falls_back_from_465_to_587_starttls_on_disconnect(self) -> None:
+        notifier = EmailNotifier(
+            gmail_user="sender@gmail.com",
+            gmail_app_password="abcd efgh ijkl mnop",
+            recipient_email="dest@gmail.com",
+            smtp_port=465,
+            max_retries=1,
+            retry_backoff_seconds=0.0,
+        )
+        mock_587_conn = MagicMock()
+        mock_587_ctx = MagicMock()
+        mock_587_ctx.__enter__.return_value = mock_587_conn
+
+        with patch(
+            "notifier.smtplib.SMTP_SSL",
+            side_effect=smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+        ) as ssl_cls, patch("notifier.smtplib.SMTP", return_value=mock_587_ctx) as smtp_cls:
+            notifier.send_test_email()
+
+        ssl_cls.assert_called_once()
+        smtp_cls.assert_called_once()
+        self.assertEqual(smtp_cls.call_args.args[:2], ("smtp.gmail.com", 587))
+        mock_587_conn.starttls.assert_called_once()
+        mock_587_conn.login.assert_called_once_with("sender@gmail.com", "abcdefghijklmnop")
+        mock_587_conn.send_message.assert_called_once()
+
+    def test_cli_test_email_sends_without_serpapi_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            seen_path = Path(tmpdir) / "seen.json"
+            with patch.dict(
+                "os.environ",
+                {
+                    "GMAIL_USER": "sender@gmail.com",
+                    "GMAIL_APP_PASSWORD": "abcd efgh ijkl mnop",
+                },
+                clear=True,
+            ), patch("main.EmailNotifier.send_test_email") as mock_send:
+                rc = cli_main(["--test-email", "--seen-file", str(seen_path)])
+
+        self.assertEqual(rc, 0)
+        mock_send.assert_called_once()
 
 
 if __name__ == "__main__":

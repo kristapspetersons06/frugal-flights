@@ -29,7 +29,7 @@ DEFAULT_RECIPIENT_EMAIL = "Kristaps.petersons06@gmail.com"
 DEFAULT_SEEN_DEALS_FILE = "seen_deals.json"
 
 SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 587
+SMTP_PORT = 465
 
 # ---------------------------------------------------------------------------
 # Batched Origin & Destination Airports

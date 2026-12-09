@@ -6,6 +6,7 @@ import html
 import logging
 import smtplib
 import ssl
+import time
 from datetime import date
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -402,7 +403,7 @@ def render_email_html(deal: FlightDeal) -> str:
 
 
 class EmailNotifier:
-    """Send HTML + plain-text flight deal emails via Gmail SMTP STARTTLS."""
+    """Send HTML + plain-text flight deal emails via Gmail SMTP (SSL 465 / STARTTLS 587)."""
 
     def __init__(
         self,
@@ -412,13 +413,24 @@ class EmailNotifier:
         smtp_host: str = SMTP_HOST,
         smtp_port: int = SMTP_PORT,
         timeout_seconds: int = 30,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 1.5,
     ) -> None:
-        self.gmail_user = gmail_user.strip()
-        self.gmail_app_password = gmail_app_password
-        self.recipient_email = recipient_email.strip()
-        self.smtp_host = smtp_host
-        self.smtp_port = smtp_port
+        self.gmail_user = gmail_user.strip().strip("'\"")
+        self.gmail_app_password = "".join(gmail_app_password.strip().strip("'\"").split())
+        self.recipient_email = recipient_email.strip().strip("'\"")
+        self.smtp_host = smtp_host.strip()
+        self.smtp_port = int(smtp_port)
         self.timeout_seconds = timeout_seconds
+        self.max_retries = max(1, max_retries)
+        self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+
+    def _transport_candidates(self) -> list[tuple[int, bool]]:
+        if self.smtp_port == 465:
+            return [(465, True), (587, False)]
+        if self.smtp_port == 587:
+            return [(587, False), (465, True)]
+        return [(self.smtp_port, False)]
 
     def build_message(self, deal: FlightDeal) -> MIMEMultipart:
         msg = MIMEMultipart("alternative")
@@ -434,19 +446,117 @@ class EmailNotifier:
         msg.attach(MIMEText(html_body, "html", "utf-8"))
         return msg
 
-    def send_deal_alert(self, deal: FlightDeal) -> None:
+    def _send_via_transport(self, msg: MIMEMultipart, port: int, use_ssl: bool) -> None:
+        context = ssl.create_default_context()
+        stage = "connect"
+        try:
+            if use_ssl:
+                with smtplib.SMTP_SSL(
+                    self.smtp_host,
+                    port,
+                    local_hostname="localhost",
+                    timeout=self.timeout_seconds,
+                    context=context,
+                ) as smtp:
+                    stage = "ehlo"
+                    smtp.ehlo()
+                    stage = "login"
+                    smtp.login(self.gmail_user, self.gmail_app_password)
+                    stage = "send_message"
+                    smtp.send_message(msg)
+            else:
+                with smtplib.SMTP(
+                    self.smtp_host,
+                    port,
+                    local_hostname="localhost",
+                    timeout=self.timeout_seconds,
+                ) as smtp:
+                    stage = "ehlo"
+                    smtp.ehlo()
+                    stage = "starttls"
+                    smtp.starttls(context=context)
+                    stage = "ehlo_tls"
+                    smtp.ehlo()
+                    stage = "login"
+                    smtp.login(self.gmail_user, self.gmail_app_password)
+                    stage = "send_message"
+                    smtp.send_message(msg)
+        except smtplib.SMTPAuthenticationError:
+            raise
+        except (smtplib.SMTPException, OSError, TimeoutError) as exc:
+            mode = "SMTP_SSL" if use_ssl else "STARTTLS"
+            raise smtplib.SMTPException(
+                f"{mode} {self.smtp_host}:{port} failed at stage={stage}: {type(exc).__name__}: {exc}"
+            ) from exc
+
+    def _send_mime_message(self, msg: MIMEMultipart) -> None:
         if not self.gmail_user or not self.gmail_app_password:
             raise ValueError("GMAIL_USER (or SMTP_USER) and GMAIL_APP_PASSWORD must be configured")
         if not self.recipient_email:
             raise ValueError("RECIPIENT_EMAIL must be configured")
 
-        msg = self.build_message(deal)
-        context = ssl.create_default_context()
+        candidates = self._transport_candidates()
+        last_exc: Exception | None = None
 
+        for attempt in range(self.max_retries):
+            for port, use_ssl in candidates:
+                mode = "SMTP_SSL" if use_ssl else "STARTTLS"
+                try:
+                    self._send_via_transport(msg, port=port, use_ssl=use_ssl)
+                    return
+                except smtplib.SMTPAuthenticationError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning(
+                        "SMTP delivery attempt %d/%d via %s %s:%d failed (%s)",
+                        attempt + 1,
+                        self.max_retries,
+                        mode,
+                        self.smtp_host,
+                        port,
+                        exc,
+                    )
+            if attempt + 1 < self.max_retries and self.retry_backoff_seconds > 0:
+                time.sleep(self.retry_backoff_seconds * (attempt + 1))
+
+        assert last_exc is not None
+        raise last_exc
+
+    def send_deal_alert(self, deal: FlightDeal) -> None:
+        msg = self.build_message(deal)
         logger.info("Sending flight deal alert email: %s", msg["Subject"])
-        with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=self.timeout_seconds) as smtp:
-            smtp.ehlo()
-            smtp.starttls(context=context)
-            smtp.ehlo()
-            smtp.login(self.gmail_user, self.gmail_app_password)
-            smtp.send_message(msg)
+        self._send_mime_message(msg)
+
+    def send_test_email(self) -> None:
+        """Send a 0-credit verification email to confirm Gmail SMTP works."""
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = "[TEST] Flight Deal Tracker — GitHub Actions SMTP Verification"
+        msg["From"] = f"Flight Deal Tracker <{self.gmail_user}>"
+        msg["To"] = self.recipient_email
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid()
+
+        text_body = (
+            "Flight Deal Tracker SMTP verification succeeded.\n\n"
+            f"Recipient: {self.recipient_email}\n"
+            f"SMTP Host: {self.smtp_host} (primary port {self.smtp_port})\n"
+            "No SerpApi credits were used for this verification email."
+        )
+        html_body = f"""<!DOCTYPE html>
+<html lang="en"><body style="font-family:Arial,sans-serif;color:#0f172a;padding:16px;">
+  <div style="max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;padding:20px;">
+    <h2 style="margin-top:0;color:#15803d;">Flight Deal Tracker — SMTP Verification Passed</h2>
+    <p>This confirms GitHub Actions can authenticate and deliver flight alert emails via Gmail SMTP.</p>
+    <ul>
+      <li><strong>Recipient:</strong> {html.escape(self.recipient_email)}</li>
+      <li><strong>SMTP Host:</strong> {html.escape(self.smtp_host)} (primary port {self.smtp_port})</li>
+      <li><strong>SerpApi credits used:</strong> 0</li>
+    </ul>
+  </div>
+</body></html>"""
+        msg.attach(MIMEText(text_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        logger.info("Sending SMTP verification email to %s", self.recipient_email)
+        self._send_mime_message(msg)

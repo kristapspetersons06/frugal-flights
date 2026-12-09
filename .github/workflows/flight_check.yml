@@ -16,6 +16,11 @@ on:
         required: false
         type: string
         default: "380"
+      test_email:
+        description: "Send a test email via Gmail SMTP without calling SerpApi (0 credits)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,10 +49,14 @@ jobs:
           RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
           DRY_RUN_INPUT: ${{ inputs.dry_run }}
           MAX_PRICE_INPUT: ${{ inputs.max_price }}
+          TEST_EMAIL_INPUT: ${{ inputs.test_email }}
         run: |
           args=()
           if [ "$DRY_RUN_INPUT" = "true" ]; then
             args+=(--dry-run)
+          fi
+          if [ "$TEST_EMAIL_INPUT" = "true" ]; then
+            args+=(--test-email)
           fi
           if [ -n "$MAX_PRICE_INPUT" ]; then
             args+=(--max-price "$MAX_PRICE_INPUT")
@@ -55,7 +64,7 @@ jobs:
           python3 main.py "${args[@]}"
 
       - name: Commit updated seen_deals.json
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.test_email }}
         run: |
           if [ -n "$(git status --porcelain seen_deals.json)" ]; then
             git config user.name "github-actions[bot]"

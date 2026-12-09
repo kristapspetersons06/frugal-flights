@@ -43,6 +43,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Path to the seen deals JSON file (default: seen_deals.json).",
     )
     parser.add_argument(
+        "--test-email",
+        action="store_true",
+        help="Send a test verification email via Gmail SMTP without calling SerpApi or modifying seen_deals.json.",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Enable verbose debug logging.",
@@ -73,6 +78,25 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=True,
             send_email=False,
         )
+        return 0
+
+    if args.test_email:
+        if not config.gmail_user or not config.gmail_app_password:
+            logger.error("GMAIL_USER (or SMTP_USER) and GMAIL_APP_PASSWORD must be configured to send a test email.")
+            return 2
+        notifier = EmailNotifier(
+            gmail_user=config.gmail_user,
+            gmail_app_password=config.gmail_app_password,
+            recipient_email=config.recipient_email,
+            smtp_host=config.smtp_host,
+            smtp_port=config.smtp_port,
+        )
+        try:
+            notifier.send_test_email()
+        except Exception as exc:
+            logger.error("Test email failed: %s: %s", type(exc).__name__, exc)
+            return 1
+        logger.info("Test email sent successfully to %s", config.recipient_email)
         return 0
 
     if not config.serpapi_key:
