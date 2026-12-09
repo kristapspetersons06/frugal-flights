@@ -446,6 +446,43 @@ class EmailNotifier:
         msg.attach(MIMEText(html_body, "html", "utf-8"))
         return msg
 
+    def _authenticate(self, smtp: smtplib.SMTP) -> None:
+        """Authenticate without masking Gmail 534/535 errors behind a second-AUTH disconnect."""
+        esmtp_features = getattr(smtp, "esmtp_features", None)
+        if not (isinstance(esmtp_features, dict) and "auth" in esmtp_features):
+            smtp.login(self.gmail_user, self.gmail_app_password)
+            return
+
+        advertised = str(esmtp_features["auth"]).upper().split()
+        authlist = [m for m in ("CRAM-MD5", "PLAIN", "LOGIN") if m in advertised]
+        if not authlist:
+            raise smtplib.SMTPException("No suitable authentication method found.")
+
+        smtp.user, smtp.password = self.gmail_user, self.gmail_app_password
+        last_auth_error: smtplib.SMTPAuthenticationError | None = None
+
+        for authmethod in authlist:
+            method_name = "auth_" + authmethod.lower().replace("-", "_")
+            try:
+                code, _resp = smtp.auth(
+                    authmethod,
+                    getattr(smtp, method_name),
+                    initial_response_ok=True,
+                )
+                if code in (235, 503):
+                    return
+            except smtplib.SMTPAuthenticationError as exc:
+                last_auth_error = exc
+                if exc.smtp_code in (534, 535):
+                    raise
+            except smtplib.SMTPServerDisconnected:
+                if last_auth_error is not None:
+                    raise last_auth_error
+                raise
+
+        if last_auth_error is not None:
+            raise last_auth_error
+
     def _send_via_transport(self, msg: MIMEMultipart, port: int, use_ssl: bool) -> None:
         context = ssl.create_default_context()
         stage = "connect"
@@ -461,7 +498,7 @@ class EmailNotifier:
                     stage = "ehlo"
                     smtp.ehlo()
                     stage = "login"
-                    smtp.login(self.gmail_user, self.gmail_app_password)
+                    self._authenticate(smtp)
                     stage = "send_message"
                     smtp.send_message(msg)
             else:
@@ -478,7 +515,7 @@ class EmailNotifier:
                     stage = "ehlo_tls"
                     smtp.ehlo()
                     stage = "login"
-                    smtp.login(self.gmail_user, self.gmail_app_password)
+                    self._authenticate(smtp)
                     stage = "send_message"
                     smtp.send_message(msg)
         except smtplib.SMTPAuthenticationError:
@@ -558,5 +595,12 @@ class EmailNotifier:
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
         msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+        logger.info(
+            "SMTP credential check: user_len=%d user_has_at=%s app_password_len=%d app_password_alnum=%s",
+            len(self.gmail_user),
+            "@" in self.gmail_user,
+            len(self.gmail_app_password),
+            self.gmail_app_password.isalnum(),
+        )
         logger.info("Sending SMTP verification email to %s", self.recipient_email)
         self._send_mime_message(msg)

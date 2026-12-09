@@ -376,6 +376,35 @@ class TestPipelineAndEmail(unittest.TestCase):
         self.assertEqual(rc, 0)
         mock_send.assert_called_once()
 
+    def test_email_notifier_surfaces_535_auth_error_instead_of_disconnect_on_second_auth(self) -> None:
+        notifier = EmailNotifier(
+            gmail_user="sender@gmail.com",
+            gmail_app_password="abcd efgh ijkl mnop",
+            recipient_email="dest@gmail.com",
+            smtp_port=465,
+            max_retries=2,
+            retry_backoff_seconds=0.0,
+        )
+        mock_conn = MagicMock()
+        mock_conn.esmtp_features = {"auth": "LOGIN PLAIN XOAUTH2"}
+        mock_conn.auth.side_effect = [
+            smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted"),
+            smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+        ]
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_conn
+
+        with patch("notifier.smtplib.SMTP_SSL", return_value=mock_ctx), patch(
+            "notifier.smtplib.SMTP"
+        ) as smtp_cls:
+            with self.assertRaises(smtplib.SMTPAuthenticationError) as ctx:
+                notifier.send_test_email()
+
+        self.assertEqual(ctx.exception.smtp_code, 535)
+        mock_conn.auth.assert_called_once()
+        self.assertEqual(mock_conn.auth.call_args.args[0], "PLAIN")
+        smtp_cls.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
