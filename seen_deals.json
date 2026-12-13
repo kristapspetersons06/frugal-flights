@@ -1,1 +1,92 @@
-{}
+{
+  "VIE|KBV|2027-08-07|scoot|TR61|TR684": {
+    "airline": "Scoot",
+    "alert_count": 1,
+    "best_source_type": "direct",
+    "date": "2027-08-07",
+    "destination": "KBV",
+    "first_seen_at": "2026-12-13T09:42:11+00:00",
+    "flight_numbers": [
+      "TR61",
+      "TR684"
+    ],
+    "last_alerted_at": "2026-12-13T09:42:11+00:00",
+    "last_alerted_base_price": 367.0,
+    "last_alerted_price": 367.0,
+    "last_checked_bag_fee": null,
+    "last_discovery_price": 367.0,
+    "origin": "VIE"
+  },
+  "VIE|PQC|2027-08-07|scoot|TR61|TR528": {
+    "airline": "Scoot",
+    "alert_count": 1,
+    "best_source_type": "direct",
+    "date": "2027-08-07",
+    "destination": "PQC",
+    "first_seen_at": "2026-12-13T09:41:58+00:00",
+    "flight_numbers": [
+      "TR61",
+      "TR528"
+    ],
+    "last_alerted_at": "2026-12-13T09:41:58+00:00",
+    "last_alerted_base_price": 356.0,
+    "last_alerted_price": 356.0,
+    "last_checked_bag_fee": null,
+    "last_discovery_price": 356.0,
+    "origin": "VIE"
+  },
+  "VIE|USM|2027-08-03|scoot|TR61|TR640": {
+    "airline": "Scoot",
+    "alert_count": 1,
+    "best_source_type": "direct",
+    "date": "2027-08-03",
+    "destination": "USM",
+    "first_seen_at": "2026-12-13T09:42:01+00:00",
+    "flight_numbers": [
+      "TR61",
+      "TR640"
+    ],
+    "last_alerted_at": "2026-12-13T09:42:01+00:00",
+    "last_alerted_base_price": 367.0,
+    "last_alerted_price": 367.0,
+    "last_checked_bag_fee": null,
+    "last_discovery_price": 367.0,
+    "origin": "VIE"
+  },
+  "VIE|USM|2027-08-03|scoot|TR61|TR694": {
+    "airline": "Scoot",
+    "alert_count": 1,
+    "best_source_type": "direct",
+    "date": "2027-08-03",
+    "destination": "USM",
+    "first_seen_at": "2026-12-13T09:41:47+00:00",
+    "flight_numbers": [
+      "TR61",
+      "TR694"
+    ],
+    "last_alerted_at": "2026-12-13T09:41:47+00:00",
+    "last_alerted_base_price": 342.0,
+    "last_alerted_price": 342.0,
+    "last_checked_bag_fee": null,
+    "last_discovery_price": 342.0,
+    "origin": "VIE"
+  },
+  "VIE|USM|2027-08-07|scoot|TR61|TR648": {
+    "airline": "Scoot",
+    "alert_count": 1,
+    "best_source_type": "direct",
+    "date": "2027-08-07",
+    "destination": "USM",
+    "first_seen_at": "2026-12-13T09:42:15+00:00",
+    "flight_numbers": [
+      "TR61",
+      "TR648"
+    ],
+    "last_alerted_at": "2026-12-13T09:42:15+00:00",
+    "last_alerted_base_price": 367.0,
+    "last_alerted_price": 367.0,
+    "last_checked_bag_fee": null,
+    "last_discovery_price": 367.0,
+    "origin": "VIE"
+  }
+}
